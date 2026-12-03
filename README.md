@@ -1,9 +1,12 @@
-# Dream Journal
+# Sleep Journal
 
-A small web app for recording dreams in the morning. It works on iPhone (add it to the home screen from Safari) and in a laptop browser.
+A small web app for tracking sleep and recording dreams. It works on iPhone (add it to the home screen from Safari) and in a laptop browser.
 
-- No account or server: dreams are stored in the browser on each device.
-- Works offline once opened.
+Live at https://hopean-ai.github.io/sleep-journal/
+
+- **Dreams:** write down dreams in the morning with mood, vividness, lucid flag and tags; search and filter them.
+- **Sleep:** tap *Going to bed* and *Got up*; add naps, past nights, and sleep the Apple Watch missed; see 7-day averages.
+- No account or server: data is stored in the browser on each device, and works offline once opened.
 - **Backup & settings** (sliders icon, top right) exports a `.json` backup and imports one on another device. Importing merges, so nothing is lost.
 
 Plain HTML, CSS and JavaScript with no build step. To run it locally: `python3 -m http.server` in this folder, then open http://localhost:8000.

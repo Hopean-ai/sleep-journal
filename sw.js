@@ -1,5 +1,5 @@
 // Offline support: serve the app shell from cache, update it in the background.
-const CACHE = 'dream-journal-v1';
+const CACHE = 'sleep-journal-v2';
 const ASSETS = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 

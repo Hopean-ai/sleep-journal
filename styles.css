@@ -54,6 +54,11 @@ button, input, textarea, select { font: inherit; color: inherit; }
   backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border);
 }
+.topbar { gap: 12px; justify-content: flex-start; }
+.topbar .icon-btn { margin-left: auto; }
+.tabs { display: flex; gap: 4px; background: var(--surface-2); padding: 3px; border-radius: 11px; }
+.tabs a { padding: 6px 16px; border-radius: 8px; color: var(--muted); text-decoration: none; font-weight: 600; font-size: 15px; }
+.tabs a[aria-current="page"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
 .brand { display: flex; align-items: center; gap: 10px; color: var(--text); text-decoration: none; font-weight: 700; font-size: 20px; }
 .moon { width: 22px; height: 22px; border-radius: 50%; box-shadow: inset -6px -2px 0 0 var(--accent); transform: rotate(-20deg); }
 .icon-btn {
@@ -176,3 +181,28 @@ mark { background: color-mix(in srgb, var(--star) 40%, transparent); color: inhe
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Sleep tab */
+.status { text-align: center; padding: 22px 18px; }
+.status .big { font-size: 15px; color: var(--muted); margin: 0 0 4px; }
+.status .clock { color: var(--text); font-size: 34px; font-weight: 700; margin: 0; letter-spacing: -.01em; }
+.status .sub { color: var(--muted); margin: 4px 0 16px; font-size: 15px; }
+.big-btn { width: 100%; min-height: 64px; font-size: 19px; border-radius: 16px; }
+.links { display: flex; justify-content: center; gap: 18px; flex-wrap: wrap; margin-top: 14px; font-size: 15px; }
+.links a, .links button { color: var(--accent); background: none; border: 0; padding: 4px; cursor: pointer; text-decoration: none; font-weight: 600; }
+.morning { display: flex; align-items: center; gap: 12px; justify-content: space-between; flex-wrap: wrap; }
+.morning p { margin: 0; color: var(--text); }
+.summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 8px; }
+.summary div { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; }
+.summary b { display: block; font-size: 18px; white-space: nowrap; }
+.summary div { min-width: 0; }
+.summary span { font-size: 12px; color: var(--muted); }
+.sleep-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.sleep-kind { font-size: 13px; color: var(--muted); }
+.sleep-times { font-weight: 600; font-variant-numeric: tabular-nums; }
+.sleep-dur { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.kind-pick { display: flex; gap: 6px; flex-wrap: wrap; }
+.kind-pick button { flex: 1 1 auto; min-height: 44px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); cursor: pointer; font-size: 15px; }
+.kind-pick button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--text); font-weight: 600; }
+.field input[type="datetime-local"] { width: 100%; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); min-height: 48px; -webkit-appearance: none; appearance: none; }
+.field textarea.short { min-height: 80px; }

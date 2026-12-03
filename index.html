@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Dream Journal</title>
-  <meta name="description" content="A private dream journal that lives on your device.">
+  <title>Sleep Journal</title>
+  <meta name="description" content="A private sleep and dream journal that lives on your device.">
   <meta name="theme-color" content="#14122b" media="(prefers-color-scheme: dark)">
   <meta name="theme-color" content="#f6f4fb" media="(prefers-color-scheme: light)">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="Dreams">
+  <meta name="apple-mobile-web-app-title" content="Sleep Journal">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png" type="image/png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -18,10 +18,11 @@
 </head>
 <body>
   <header class="topbar">
-    <a href="#/" class="brand" aria-label="All dreams">
-      <span class="moon" aria-hidden="true"></span>
-      <span>Dreams</span>
-    </a>
+    <span class="moon" aria-hidden="true"></span>
+    <nav class="tabs" aria-label="Sections">
+      <a href="#/" id="tab-dreams">Dreams</a>
+      <a href="#/sleep" id="tab-sleep">Sleep</a>
+    </nav>
     <a href="#/settings" class="icon-btn" aria-label="Settings and backup">
       <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="10" cy="17" r="2" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
     </a>

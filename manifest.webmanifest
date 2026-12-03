@@ -1,7 +1,7 @@
 {
-  "name": "Dream Journal",
-  "short_name": "Dreams",
-  "description": "A private dream journal that lives on your device.",
+  "name": "Sleep Journal",
+  "short_name": "Sleep Journal",
+  "description": "A private sleep and dream journal that lives on your device.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

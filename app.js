@@ -1,4 +1,4 @@
-/* Dream Journal: a small, dependency-free web app.
+/* Sleep Journal: a small, dependency-free web app.
  * All data stays in this browser's localStorage. Use Export/Import to move it.
  */
 (function () {
@@ -120,9 +120,22 @@
   /* ---------- Router ---------- */
   function route() {
     var h = location.hash.replace(/^#/, '') || '/';
+    var query = {};
+    if (h.indexOf('?') >= 0) {
+      h.split('?')[1].split('&').forEach(function (kv) { var p = kv.split('='); query[p[0]] = decodeURIComponent(p[1] || ''); });
+      h = h.split('?')[0];
+    }
     var parts = h.split('/').filter(Boolean);
     fab.hidden = parts.length > 0;
+    document.getElementById('tab-dreams').setAttribute('aria-current', parts[0] === 'sleep' || parts[0] === 'settings' ? 'false' : 'page');
+    document.getElementById('tab-sleep').setAttribute('aria-current', parts[0] === 'sleep' ? 'page' : 'false');
+    clearInterval(sleepTimer);
     window.scrollTo(0, 0);
+    if (parts[0] === 'sleep') {
+      if (parts[1] === 'new') return renderSleepForm(null, query.kind);
+      if (parts[1] === 'edit' && parts[2]) return renderSleepForm(findSleep(decodeURIComponent(parts[2])));
+      return renderSleep();
+    }
     if (parts[0] === 'new') return renderForm(null);
     if (parts[0] === 'edit' && parts[1]) return renderForm(findDream(decodeURIComponent(parts[1])));
     if (parts[0] === 'dream' && parts[1]) return renderDetail(decodeURIComponent(parts[1]));
@@ -141,7 +154,7 @@
   }
 
   function renderList() {
-    document.title = 'Dream Journal';
+    document.title = 'Sleep Journal';
     var dreams = loadDreams();
     if (!dreams.length) {
       app.innerHTML =
@@ -237,7 +250,7 @@
     var d = findDream(id);
     if (!d) { app.innerHTML = '<a class="back" href="#/">‹ All dreams</a><div class="empty"><p>That dream could not be found.</p></div>'; return; }
     var title = d.title || autoTitle(d.text) || 'Untitled dream';
-    document.title = title + ' · Dream Journal';
+    document.title = title + ' · Sleep Journal';
     var mood = moodOf(d.mood);
     app.innerHTML =
       '<a class="back" href="#/">‹ All dreams</a>' +
@@ -276,7 +289,7 @@
     var d = existing || draft || { id: uid(), date: todayISO(), title: '', text: '', mood: 0, vividness: 0, lucid: false, tags: [] };
     d = JSON.parse(JSON.stringify(d));
     if (!Array.isArray(d.tags)) d.tags = [];
-    document.title = (isNew ? 'New dream' : 'Edit dream') + ' · Dream Journal';
+    document.title = (isNew ? 'New dream' : 'Edit dream') + ' · Sleep Journal';
 
     app.innerHTML =
       '<a class="back" href="' + (isNew ? '#/' : '#/dream/' + encodeURIComponent(d.id)) + '">‹ ' + (isNew ? 'All dreams' : 'Back') + '</a>' +
@@ -396,9 +409,237 @@
     if (isNew && !d.text) textEl.focus();
   }
 
+  /* ---------- Sleep log ---------- */
+  var SLEEP_KEY = 'dj.sleep.v1';
+  var KINDS = {
+    night: { label: 'Night in bed', short: 'Night' },
+    nap: { label: 'Nap', short: 'Nap' },
+    missed: { label: 'Sleep the watch missed', short: 'Watch missed' }
+  };
+  var sleepTimer;
+
+  function loadSleep() { var s = readJSON(SLEEP_KEY, []); return Array.isArray(s) ? s : []; }
+  function saveSleep(list) { return writeJSON(SLEEP_KEY, list); }
+  function findSleep(id) { return loadSleep().filter(function (s) { return s.id === id; })[0] || null; }
+  function openNight() { return loadSleep().filter(function (s) { return s.kind === 'night' && !s.end; })[0] || null; }
+  function upsertSleep(entry) {
+    var list = loadSleep();
+    var i = list.findIndex(function (s) { return s.id === entry.id; });
+    if (i >= 0) list[i] = entry; else list.push(entry);
+    return saveSleep(list);
+  }
+  function deleteSleep(id) { saveSleep(loadSleep().filter(function (s) { return s.id !== id; })); }
+
+  function fmtTime(iso) { return new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); }
+  function minutesBetween(a, b) { return Math.round((new Date(b) - new Date(a)) / 60000); }
+  function fmtDur(min) {
+    if (min == null || isNaN(min)) return '';
+    var h = Math.floor(min / 60), m = min % 60;
+    return h ? h + 'h ' + pad(m) + 'm' : m + 'm';
+  }
+  function agoText(iso) {
+    var m = minutesBetween(iso, new Date().toISOString());
+    return m < 1 ? 'Just now' : fmtDur(m) + ' ago';
+  }
+  function isoDay(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function toLocalInput(iso) {
+    var d = new Date(iso);
+    return isoDay(d) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+  function fromLocalInput(v) { var d = new Date(v); return isNaN(d) ? null : d.toISOString(); }
+  // A sleep entry belongs to the day it ended (the morning you woke up)
+  function sleepDay(s) { return isoDay(new Date(s.end || s.start)); }
+  function sortSleep(list) { return list.slice().sort(function (a, b) { return (b.end || b.start).localeCompare(a.end || a.start); }); }
+
+  function startNight() {
+    if (openNight()) return;
+    var now = new Date().toISOString();
+    upsertSleep({ id: uid(), kind: 'night', start: now, end: null, note: '', createdAt: now, updatedAt: now });
+    toast('Good night. Sleep well.');
+    renderSleep();
+  }
+  function endNight() {
+    var n = openNight();
+    if (!n) return;
+    var now = new Date().toISOString();
+    n.end = now; n.updatedAt = now;
+    upsertSleep(n);
+    toast('Good morning. ' + fmtDur(minutesBetween(n.start, n.end)) + ' in bed.');
+    renderSleep();
+  }
+
+  function renderSleep() {
+    document.title = 'Sleep · Sleep Journal';
+    var open = openNight();
+    var all = sortSleep(loadSleep()).filter(function (s) { return s.end; });
+    var html = '';
+
+    if (open) {
+      html += '<section class="panel status"><p class="big">In bed since</p>' +
+        '<p class="clock">' + esc(fmtTime(open.start)) + '</p>' +
+        (isoDay(new Date(open.start)) === todayISO() ? '' : '<p class="sub" style="margin:0">' + esc(fmtDate(isoDay(new Date(open.start)), { weekday: 'long' })) + '</p>') +
+        '<p class="sub" id="elapsed">' + esc(agoText(open.start)) + '</p>' +
+        '<button class="btn primary big-btn" id="up">☀️ Got up</button>' +
+        '<div class="links"><a href="#/sleep/edit/' + encodeURIComponent(open.id) + '">Fix the time</a><button id="cancelNight">Cancel</button></div></section>';
+    } else {
+      var last = all.filter(function (s) { return s.kind === 'night'; })[0];
+      var recent = last && (Date.now() - new Date(last.end)) < 3 * 3600 * 1000;
+      if (recent) {
+        var dreamed = loadDreams().some(function (d) { return d.date === todayISO(); });
+        html += '<section class="panel morning"><p>Good morning. <strong>' + esc(fmtDur(minutesBetween(last.start, last.end))) + '</strong> in bed last night.</p>' +
+          (dreamed ? '' : '<a class="btn" href="#/new">Record a dream</a>') + '</section>';
+      }
+      html += '<section class="panel status"><p class="big">Heading to sleep?</p>' +
+        '<button class="btn primary big-btn" id="bed">🌙 Going to bed</button>' +
+        '<div class="links"><a href="#/sleep/new?kind=nap">+ Add a nap</a><a href="#/sleep/new?kind=missed">+ Sleep the watch missed</a><a href="#/sleep/new?kind=night">+ Past night</a></div></section>';
+    }
+
+    // 7-day summary
+    var weekAgo = Date.now() - 7 * 24 * 3600 * 1000;
+    var week = all.filter(function (s) { return new Date(s.end) >= weekAgo; });
+    var nights = week.filter(function (s) { return s.kind === 'night'; });
+    var avgNight = nights.length ? Math.round(nights.reduce(function (t, s) { return t + minutesBetween(s.start, s.end); }, 0) / nights.length) : null;
+    var avgBed = nights.length ? avgClock(nights.map(function (s) { return s.start; })) : null;
+    var extra = week.filter(function (s) { return s.kind !== 'night'; }).reduce(function (t, s) { return t + minutesBetween(s.start, s.end); }, 0);
+    if (all.length) {
+      html += '<h2 class="month">Last 7 days</h2><div class="summary">' +
+        '<div><b>' + (avgNight != null ? esc(fmtDur(avgNight)) : '–') + '</b><span>Avg. night in bed</span></div>' +
+        '<div><b>' + (avgBed || '–') + '</b><span>Avg. bedtime</span></div>' +
+        '<div><b>' + (extra ? esc(fmtDur(extra)) : '–') + '</b><span>Naps &amp; missed</span></div></div>';
+    }
+
+    // History grouped by morning
+    var lastDay = '';
+    all.slice(0, 60).forEach(function (s) {
+      var day = sleepDay(s);
+      if (day !== lastDay) { html += '<h2 class="month">' + esc(fmtDate(day, { weekday: 'long', month: 'short', day: 'numeric' })) + '</h2>'; lastDay = day; }
+      html += '<a class="card sleep-row" href="#/sleep/edit/' + encodeURIComponent(s.id) + '"><div>' +
+        '<div class="sleep-kind">' + esc(KINDS[s.kind] ? KINDS[s.kind].label : s.kind) + '</div>' +
+        '<div class="sleep-times">' + esc(fmtTime(s.start)) + ' → ' + esc(fmtTime(s.end)) + '</div>' +
+        (s.note ? '<div class="sleep-kind">' + esc(s.note) + '</div>' : '') +
+        '</div><div class="sleep-dur">' + esc(fmtDur(minutesBetween(s.start, s.end))) + '</div></a>';
+    });
+    if (!all.length && !open) {
+      html += '<p class="hint" style="text-align:center">Tap <strong>Going to bed</strong> when you get into bed, and <strong>Got up</strong> in the morning. You can fix the times later if you forget.</p>';
+    }
+    app.innerHTML = html;
+
+    var bed = document.getElementById('bed'); if (bed) bed.addEventListener('click', startNight);
+    var up = document.getElementById('up'); if (up) up.addEventListener('click', endNight);
+    var cancel = document.getElementById('cancelNight');
+    if (cancel) {
+      var armed = false;
+      cancel.addEventListener('click', function () {
+        if (!armed) { armed = true; cancel.textContent = 'Tap again to cancel'; setTimeout(function () { armed = false; cancel.textContent = 'Cancel'; }, 3500); return; }
+        deleteSleep(open.id); toast('Bedtime cancelled'); renderSleep();
+      });
+    }
+    if (open) {
+      sleepTimer = setInterval(function () {
+        var el = document.getElementById('elapsed');
+        if (el) el.textContent = agoText(open.start);
+      }, 30000);
+    }
+  }
+
+  // Average clock time for bedtimes, treating times after noon as "the evening before"
+  function avgClock(isos) {
+    var mins = isos.map(function (iso) {
+      var d = new Date(iso); var m = d.getHours() * 60 + d.getMinutes();
+      return m < 12 * 60 ? m + 24 * 60 : m;
+    });
+    var avg = Math.round(mins.reduce(function (a, b) { return a + b; }, 0) / mins.length) % (24 * 60);
+    var d = new Date(); d.setHours(Math.floor(avg / 60), avg % 60, 0, 0);
+    return esc(d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }));
+  }
+
+  function renderSleepForm(existing, kind) {
+    var isNew = !existing;
+    var now = new Date();
+    var s;
+    if (existing) s = JSON.parse(JSON.stringify(existing));
+    else {
+      kind = KINDS[kind] ? kind : 'nap';
+      var start = new Date(now), end = new Date(now);
+      if (kind === 'night') {
+        start.setDate(start.getDate() - 1); start.setHours(23, 0, 0, 0);
+        end.setHours(7, 0, 0, 0); if (end > now) { start.setDate(start.getDate() - 1); end.setDate(end.getDate() - 1); }
+      } else {
+        start.setTime(now.getTime() - 60 * 60000); start.setSeconds(0, 0); end.setSeconds(0, 0);
+      }
+      s = { id: uid(), kind: kind, start: start.toISOString(), end: end.toISOString(), note: '' };
+    }
+    var isOpen = !isNew && !s.end;
+    document.title = (isNew ? 'Add sleep' : 'Edit sleep') + ' · Sleep Journal';
+
+    app.innerHTML =
+      '<a class="back" href="#/sleep">‹ Sleep</a>' +
+      '<h1 class="page-title">' + (isNew ? 'Add sleep' : isOpen ? 'Fix bedtime' : 'Edit sleep') + '</h1>' +
+      '<form id="sf" novalidate>' +
+        (isOpen ? '' : '<div class="field"><span class="label" id="kindL">What kind?</span><div class="kind-pick" role="group" aria-labelledby="kindL">' +
+          Object.keys(KINDS).map(function (k) { return '<button type="button" data-kind="' + k + '">' + esc(KINDS[k].label) + '</button>'; }).join('') +
+        '</div><p class="hint" id="kindHint"></p></div>') +
+        '<div class="row">' +
+          '<div class="field"><label for="st">' + (isOpen ? 'Went to bed' : 'From') + '</label><input id="st" type="datetime-local" value="' + esc(toLocalInput(s.start)) + '"></div>' +
+          (isOpen ? '' : '<div class="field"><label for="en">To</label><input id="en" type="datetime-local" value="' + esc(toLocalInput(s.end)) + '"></div>') +
+        '</div>' +
+        (isOpen ? '' : '<p class="hint" id="durHint" style="margin-top:-6px;margin-bottom:16px"></p>') +
+        '<div class="field"><label for="note">Note <span style="font-weight:400">(optional)</span></label>' +
+          '<textarea id="note" class="short" placeholder="Woke up at 3am, took a while to fall back asleep…">' + esc(s.note || '') + '</textarea></div>' +
+        '<div class="actions"><button type="submit" class="btn primary">Save</button>' +
+          (isNew ? '' : '<button type="button" class="btn danger" id="sdel">Delete</button>') + '</div>' +
+      '</form>';
+
+    var stEl = document.getElementById('st'), enEl = document.getElementById('en');
+    var durHint = document.getElementById('durHint'), kindHint = document.getElementById('kindHint');
+    var hints = {
+      night: 'From getting into bed to getting up.',
+      nap: 'A daytime nap.',
+      missed: 'Sleep your Apple Watch did not record, e.g. you took it off to charge.'
+    };
+    function syncKind() {
+      app.querySelectorAll('[data-kind]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.kind === s.kind)); });
+      if (kindHint) kindHint.textContent = hints[s.kind] || '';
+    }
+    function syncDur() {
+      if (!durHint) return;
+      var a = fromLocalInput(stEl.value), b = fromLocalInput(enEl.value);
+      durHint.textContent = a && b && b > a ? 'Duration: ' + fmtDur(minutesBetween(a, b)) : '';
+    }
+    app.querySelectorAll('[data-kind]').forEach(function (b) { b.addEventListener('click', function () { s.kind = b.dataset.kind; syncKind(); }); });
+    stEl.addEventListener('input', syncDur); if (enEl) enEl.addEventListener('input', syncDur);
+    syncKind(); syncDur();
+
+    document.getElementById('sf').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var start = fromLocalInput(stEl.value);
+      var end = enEl ? fromLocalInput(enEl.value) : null;
+      if (!start) { toast('Please enter a start time'); return; }
+      if (!isOpen) {
+        if (!end) { toast('Please enter an end time'); return; }
+        if (end <= start) { toast('The end time must be after the start'); return; }
+        if (minutesBetween(start, end) > 24 * 60) { toast('That is longer than 24 hours. Check the dates.'); return; }
+      } else if (new Date(start) > new Date()) { toast('Bedtime can’t be in the future'); return; }
+      var stamp = new Date().toISOString();
+      s.start = start; s.end = isOpen ? null : end;
+      s.note = document.getElementById('note').value.trim();
+      if (!s.createdAt) s.createdAt = stamp;
+      s.updatedAt = stamp;
+      if (upsertSleep(s)) { toast('Saved'); location.hash = '#/sleep'; }
+    });
+    var del = document.getElementById('sdel');
+    if (del) {
+      var armed = false;
+      del.addEventListener('click', function () {
+        if (!armed) { armed = true; del.textContent = 'Tap again to delete'; setTimeout(function () { armed = false; del.textContent = 'Delete'; }, 3500); return; }
+        deleteSleep(s.id); toast('Deleted'); location.hash = '#/sleep';
+      });
+    }
+  }
+
   /* ---------- Settings / backup ---------- */
   function renderSettings() {
-    document.title = 'Settings · Dream Journal';
+    document.title = 'Settings · Sleep Journal';
     var dreams = loadDreams();
     var meta = getMeta();
     var last = meta.lastExport ? new Date(meta.lastExport).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : 'never';
@@ -407,9 +648,9 @@
     app.innerHTML =
       '<a class="back" href="#/">‹ All dreams</a>' +
       '<h1 class="page-title">Backup &amp; settings</h1>' +
-      '<section class="panel"><h2>Back up or move your dreams</h2>' +
-        '<p>Your ' + dreams.length + (dreams.length === 1 ? ' dream is' : ' dreams are') + ' stored only on this device. Last backup: <strong>' + esc(last) + '</strong>.</p>' +
-        '<p>Export saves a file you can keep in iCloud Drive or email to yourself. Import it on your laptop (or another phone) to copy the dreams over. Importing merges: nothing already on the device is lost.</p>' +
+      '<section class="panel"><h2>Back up or move your data</h2>' +
+        '<p>Your ' + dreams.length + (dreams.length === 1 ? ' dream' : ' dreams') + ' and ' + loadSleep().length + ' sleep records are stored only on this device. Last backup: <strong>' + esc(last) + '</strong>.</p>' +
+        '<p>Export saves a file you can keep in iCloud Drive or email to yourself. Import it on your laptop (or another phone) to copy everything over. Importing merges: nothing already on the device is lost.</p>' +
         '<div class="actions"><button class="btn primary" id="exp">Export backup</button><button class="btn" id="imp">Import backup</button></div>' +
       '</section>' +
       (standalone ? '' :
@@ -417,16 +658,16 @@
         '<p>This makes it open like an app and keeps your data safer. Safari can clear storage for websites you have not visited in a while, but not for apps on the home screen.</p>' +
         '<ol><li>Open this page in Safari.</li><li>Tap the Share button.</li><li>Choose <strong>Add to Home Screen</strong>.</li></ol>' +
       '</section>') +
-      '<section class="panel"><h2>About</h2><p>Dream Journal works offline and has no account or server. Nothing you write leaves this device unless you export it.</p></section>';
+      '<section class="panel"><h2>About</h2><p>Sleep Journal works offline and has no account or server. Nothing you write leaves this device unless you export it.</p></section>';
 
     document.getElementById('exp').addEventListener('click', exportData);
     document.getElementById('imp').addEventListener('click', function () { importInput.value = ''; importInput.click(); });
   }
 
   function exportData() {
-    var payload = { app: 'dream-journal', version: 1, exportedAt: new Date().toISOString(), dreams: sortDreams(loadDreams()) };
+    var payload = { app: 'sleep-journal', version: 2, exportedAt: new Date().toISOString(), dreams: sortDreams(loadDreams()), sleep: sortSleep(loadSleep()) };
     var json = JSON.stringify(payload, null, 2);
-    var name = 'dreams-' + todayISO() + '.json';
+    var name = 'sleep-journal-' + todayISO() + '.json';
     var blob = new Blob([json], { type: 'application/json' });
     var done = function () { setMeta({ lastExport: new Date().toISOString() }); if (location.hash === '#/settings') renderSettings(); };
 
@@ -434,7 +675,7 @@
     try {
       var file = new File([blob], name, { type: 'application/json' });
       if (navigator.canShare && navigator.canShare({ files: [file] }) && /iPhone|iPad|Android/i.test(navigator.userAgent)) {
-        navigator.share({ files: [file], title: 'Dream Journal backup' }).then(done).catch(function () {});
+        navigator.share({ files: [file], title: 'Sleep Journal backup' }).then(done).catch(function () {});
         return;
       }
     } catch (e) { /* fall through to download */ }
@@ -455,16 +696,44 @@
       try {
         var data = JSON.parse(reader.result);
         var incoming = Array.isArray(data) ? data : data.dreams;
-        if (!Array.isArray(incoming)) throw new Error('bad');
-        var result = mergeDreams(incoming);
-        toast('Imported: ' + result.added + ' new, ' + result.updated + ' updated');
+        var incomingSleep = Array.isArray(data) ? [] : data.sleep;
+        if (!Array.isArray(incoming) && !Array.isArray(incomingSleep)) throw new Error('bad');
+        var r1 = mergeDreams(incoming || []);
+        var r2 = mergeSleep(incomingSleep || []);
+        toast('Imported ' + (r1.added + r2.added) + ' new, ' + (r1.updated + r2.updated) + ' updated');
         if (location.hash === '#/settings') renderSettings();
       } catch (e) {
-        toast('That file is not a Dream Journal backup');
+        toast('That file is not a Sleep Journal backup');
       }
     };
     reader.readAsText(file);
   });
+
+  function mergeSleep(incoming) {
+    var list = loadSleep();
+    var byId = {};
+    list.forEach(function (x, i) { byId[x.id] = i; });
+    var added = 0, updated = 0;
+    incoming.forEach(function (raw) {
+      if (!raw || typeof raw !== 'object' || !raw.id || isNaN(new Date(raw.start))) return;
+      var x = {
+        id: String(raw.id),
+        kind: KINDS[raw.kind] ? raw.kind : 'night',
+        start: new Date(raw.start).toISOString(),
+        end: raw.end && !isNaN(new Date(raw.end)) ? new Date(raw.end).toISOString() : null,
+        note: String(raw.note || ''),
+        createdAt: raw.createdAt || new Date().toISOString(),
+        updatedAt: raw.updatedAt || raw.createdAt || new Date().toISOString()
+      };
+      // Never import a second open "in bed" session
+      if (!x.end && openNight() && !(x.id in byId)) return;
+      if (x.id in byId) {
+        if ((x.updatedAt || '') > (list[byId[x.id]].updatedAt || '')) { list[byId[x.id]] = x; updated++; }
+      } else { byId[x.id] = list.length; list.push(x); added++; }
+    });
+    saveSleep(list);
+    return { added: added, updated: updated };
+  }
 
   function mergeDreams(incoming) {
     var list = loadDreams();
