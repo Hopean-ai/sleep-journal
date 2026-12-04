@@ -227,3 +227,9 @@ mark { background: color-mix(in srgb, var(--star) 40%, transparent); color: inhe
 .steps li strong { color: var(--text); }
 code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .85em; background: var(--surface-2); padding: 1px 5px; border-radius: 5px; overflow-wrap: anywhere; }
 .watch-link .sleep-kind { white-space: nowrap; }
+
+.night-card { border-left: 3px solid var(--accent); }
+.night-stats { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; font-size: 14px; color: var(--muted); }
+.night-stats b { color: var(--text); font-variant-numeric: tabular-nums; }
+.dream-link { display: flex; flex-direction: column; gap: 2px; padding: 10px 16px; }
+.dream-link-title { font-weight: 600; overflow-wrap: anywhere; }

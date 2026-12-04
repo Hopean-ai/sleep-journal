@@ -1,6 +1,6 @@
 // Offline support. Network first, so updates show up right away;
 // the cached copy is only used when there is no connection.
-const CACHE = 'sleep-journal-v4';
+const CACHE = 'sleep-journal-v5';
 const ASSETS = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 

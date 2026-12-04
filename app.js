@@ -500,6 +500,21 @@
     html += '<a class="card watch-link" href="#/sleep/health"><span>⌚ Import Apple Watch sleep</span>' +
       '<span class="sleep-kind">' + (hmeta.lastHealthImport ? 'Last: ' + esc(new Date(hmeta.lastHealthImport).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })) : 'Set up') + ' ›</span></a>';
 
+    // Pair each logged night with the watch session that overlaps it
+    var sessions = watchSessions();
+    var used = {};
+    var pairs = {}; // night id -> session
+    all.forEach(function (n) {
+      if (n.kind !== 'night') return;
+      var ns = +new Date(n.start), ne = +new Date(n.end), best = null, bestOv = 0;
+      sessions.forEach(function (w, i) {
+        if (used[i]) return;
+        var ov = Math.min(ne, w.end) - Math.max(ns, w.start);
+        if (ov > bestOv) { bestOv = ov; best = i; }
+      });
+      if (best != null) { used[best] = true; pairs[n.id] = sessions[best]; }
+    });
+
     // 7-day summary
     var weekAgo = Date.now() - 7 * 24 * 3600 * 1000;
     var week = all.filter(function (s) { return new Date(s.end) >= weekAgo; });
@@ -507,31 +522,42 @@
     var avgNight = nights.length ? Math.round(nights.reduce(function (t, s) { return t + minutesBetween(s.start, s.end); }, 0) / nights.length) : null;
     var avgBed = nights.length ? avgClock(nights.map(function (s) { return s.start; })) : null;
     var extra = week.filter(function (s) { return s.kind !== 'night'; }).reduce(function (t, s) { return t + minutesBetween(s.start, s.end); }, 0);
-    var sessions = watchSessions();
     var watchNights = sessions.filter(function (w) { return w.end >= weekAgo && w.asleep >= 180; });
     var avgAsleep = watchNights.length ? Math.round(watchNights.reduce(function (t, w) { return t + w.asleep; }, 0) / watchNights.length) : null;
+    var lats = nights.map(function (n) { return pairs[n.id] ? fallAsleepMin(n, pairs[n.id]) : null; }).filter(function (x) { return x != null; });
+    var avgLat = lats.length ? Math.round(lats.reduce(function (t, x) { return t + x; }, 0) / lats.length) : null;
     if (all.length || sessions.length) {
       html += '<h2 class="month">Last 7 days</h2><div class="summary">' +
         '<div><b>' + (avgAsleep != null ? esc(fmtDur(avgAsleep)) : '–') + '</b><span>Avg. asleep (watch)</span></div>' +
-        '<div><b>' + (avgNight != null ? esc(fmtDur(avgNight)) : '–') + '</b><span>Avg. night in bed</span></div>' +
+        '<div><b>' + (avgLat != null ? esc(fmtDur(avgLat)) : '–') + '</b><span>Avg. time to fall asleep</span></div>' +
         '<div><b>' + (avgBed || '–') + '</b><span>Avg. bedtime</span></div>' +
-        '<div><b>' + (extra ? esc(fmtDur(extra)) : '–') + '</b><span>Naps &amp; missed</span></div></div>';
+        '<div><b>' + (avgNight != null ? esc(fmtDur(avgNight)) : '–') + '</b><span>Avg. night in bed</span></div></div>' +
+        (extra ? '<p class="stats">Plus ' + esc(fmtDur(extra)) + ' of naps and missed sleep.</p>' : '') +
+        (avgLat == null && nights.length && sessions.length ? '<p class="stats">Time to fall asleep appears once a night has both a “Going to bed” tap and watch data.</p>' : '');
     }
 
-    // History grouped by morning: watch sleep first, then your own logs
+    // History grouped by morning: one card per night, plus anything unmatched, plus that morning's dream
+    var dreamsByDay = {};
+    loadDreams().forEach(function (d) { (dreamsByDay[d.date] = dreamsByDay[d.date] || []).push(d); });
     var byDay = {};
     function dayBucket(d) { return byDay[d] || (byDay[d] = { watch: [], manual: [] }); }
-    sessions.forEach(function (w) { dayBucket(w.day).watch.push(w); });
+    sessions.forEach(function (w, i) { if (!used[i]) dayBucket(w.day).watch.push(w); });
     all.forEach(function (s) { dayBucket(sleepDay(s)).manual.push(s); });
+    Object.keys(byDay).forEach(function (day) { if (dreamsByDay[day]) byDay[day].dreams = dreamsByDay[day]; });
     Object.keys(byDay).sort().reverse().slice(0, 45).forEach(function (day) {
       html += '<h2 class="month">' + esc(fmtDate(day, { weekday: 'long', month: 'short', day: 'numeric' })) + '</h2>';
-      byDay[day].watch.sort(function (a, b) { return b.end - a.end; }).forEach(function (w) { html += watchCard(w); });
-      byDay[day].manual.forEach(function (s) {
+      byDay[day].manual.sort(function (a, b) { return a.start.localeCompare(b.start); }).forEach(function (s) {
+        if (pairs[s.id]) { html += nightCard(s, pairs[s.id]); return; }
         html += '<a class="card sleep-row" href="#/sleep/edit/' + encodeURIComponent(s.id) + '"><div>' +
           '<div class="sleep-kind">' + esc(KINDS[s.kind] ? KINDS[s.kind].label : s.kind) + '</div>' +
           '<div class="sleep-times">' + esc(fmtTime(s.start)) + ' → ' + esc(fmtTime(s.end)) + '</div>' +
           (s.note ? '<div class="sleep-kind">' + esc(s.note) + '</div>' : '') +
           '</div><div class="sleep-dur">' + esc(fmtDur(minutesBetween(s.start, s.end))) + '</div></a>';
+      });
+      byDay[day].watch.sort(function (a, b) { return b.end - a.end; }).forEach(function (w) { html += watchCard(w); });
+      (byDay[day].dreams || []).forEach(function (d) {
+        html += '<a class="card dream-link" href="#/dream/' + encodeURIComponent(d.id) + '"><span class="sleep-kind">💭 Dream' + (d.lucid ? ' · lucid' : '') + '</span>' +
+          '<span class="dream-link-title">' + esc(d.title || autoTitle(d.text) || 'Untitled dream') + '</span></a>';
       });
     });
     if (!all.length && !open && !sessions.length) {
@@ -775,19 +801,49 @@
     }).filter(Boolean);
   }
 
-  function watchCard(w) {
+  // Minutes from tapping "Going to bed" to the watch's first sleep. Null when the two don't line up.
+  function fallAsleepMin(night, w) {
+    var m = Math.round((w.start - new Date(night.start)) / 60000);
+    if (m < -15 || m > 180) return null;
+    return Math.max(0, m);
+  }
+
+  function stageBar(w) {
     var keys = ['deep', 'core', 'rem', 'awake'].filter(function (k) { return w.stages[k]; });
     var total = keys.reduce(function (t, k) { return t + w.stages[k]; }, 0);
+    if (!total) return '';
+    return '<div class="stagebar" aria-hidden="true">' + keys.map(function (k) {
+      return '<span class="st-' + k + '" style="width:' + (100 * w.stages[k] / total).toFixed(1) + '%"></span>';
+    }).join('') + '</div><div class="stage-legend">' + keys.map(function (k) {
+      return '<span><i class="dot st-' + k + '"></i>' + STAGE_LABELS[k] + ' ' + esc(fmtDur(w.stages[k])) + '</span>';
+    }).join('') + '</div>';
+  }
+
+  // One card for a night: your bed/wake log together with the watch's sleep
+  function nightCard(n, w) {
+    var inBed = minutesBetween(n.start, n.end);
+    var lat = fallAsleepMin(n, w);
+    var eff = inBed > 0 ? Math.min(100, Math.round(100 * w.asleep / inBed)) : null;
+    return '<a class="card night-card" href="#/sleep/edit/' + encodeURIComponent(n.id) + '">' +
+      '<div class="sleep-row"><div><div class="sleep-kind">Night</div>' +
+      '<div class="sleep-times">' + esc(fmtTime(n.start)) + ' → ' + esc(fmtTime(n.end)) + '</div></div>' +
+      '<div class="sleep-dur">' + esc(fmtDur(w.asleep)) + '<div class="sleep-kind" style="text-align:right">asleep</div></div></div>' +
+      '<div class="night-stats">' +
+        '<span><b>' + esc(fmtDur(inBed)) + '</b> in bed</span>' +
+        (lat != null ? '<span><b>' + esc(fmtDur(lat)) + '</b> to fall asleep</span>' : '') +
+        (eff != null ? '<span><b>' + eff + '%</b> of time in bed asleep</span>' : '') +
+      '</div>' +
+      stageBar(w) +
+      (n.note ? '<div class="sleep-kind" style="margin-top:6px">' + esc(n.note) + '</div>' : '') +
+      '</a>';
+  }
+
+  function watchCard(w) {
     return '<div class="card watch-card"><div class="sleep-row"><div>' +
       '<div class="sleep-kind">⌚ Apple Watch' + (w.asleep < 180 ? ' · nap' : '') + '</div>' +
       '<div class="sleep-times">' + esc(fmtTime(w.start)) + ' → ' + esc(fmtTime(w.end)) + '</div></div>' +
       '<div class="sleep-dur">' + esc(fmtDur(w.asleep)) + '<div class="sleep-kind" style="text-align:right">asleep</div></div></div>' +
-      (total ? '<div class="stagebar" aria-hidden="true">' + keys.map(function (k) {
-        return '<span class="st-' + k + '" style="width:' + (100 * w.stages[k] / total).toFixed(1) + '%"></span>';
-      }).join('') + '</div><div class="stage-legend">' + keys.map(function (k) {
-        return '<span><i class="dot st-' + k + '"></i>' + STAGE_LABELS[k] + ' ' + esc(fmtDur(w.stages[k])) + '</span>';
-      }).join('') + '</div>' : '') +
-      '</div>';
+      stageBar(w) + '</div>';
   }
 
   function renderHealth() {
