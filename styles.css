@@ -1,4 +1,8 @@
 :root {
+  --st-deep: #3b2fa0;
+  --st-core: #7d6bf0;
+  --st-rem: #3fb5c9;
+  --st-awake: #f09a52;
   --bg: #f6f4fb;
   --surface: #ffffff;
   --surface-2: #efecf7;
@@ -27,6 +31,10 @@
     --accent-soft: #2e2760;
     --danger: #ff7b6b;
     --star: #f2c14e;
+    --st-deep: #5643d6;
+    --st-core: #9d87ff;
+    --st-rem: #5fd3e6;
+    --st-awake: #ffb070;
     --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 6px 20px rgba(0, 0, 0, .25);
     color-scheme: dark;
   }
@@ -192,7 +200,7 @@ mark { background: color-mix(in srgb, var(--star) 40%, transparent); color: inhe
 .links a, .links button { color: var(--accent); background: none; border: 0; padding: 4px; cursor: pointer; text-decoration: none; font-weight: 600; }
 .morning { display: flex; align-items: center; gap: 12px; justify-content: space-between; flex-wrap: wrap; }
 .morning p { margin: 0; color: var(--text); }
-.summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 8px; }
+.summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 8px; }
 .summary div { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; }
 .summary b { display: block; font-size: 18px; white-space: nowrap; }
 .summary div { min-width: 0; }
@@ -206,3 +214,16 @@ mark { background: color-mix(in srgb, var(--star) 40%, transparent); color: inhe
 .kind-pick button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--text); font-weight: 600; }
 .field input[type="datetime-local"] { width: 100%; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); min-height: 48px; -webkit-appearance: none; appearance: none; }
 .field textarea.short { min-height: 80px; }
+
+@media (max-width: 560px) { .summary { grid-template-columns: repeat(2, 1fr); } }
+.watch-link { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-weight: 600; }
+.watch-card { border-left: 3px solid var(--st-core); }
+.stagebar { display: flex; height: 10px; border-radius: 6px; overflow: hidden; margin-top: 10px; gap: 2px; }
+.stagebar span { display: block; min-width: 3px; }
+.st-deep { background: var(--st-deep); } .st-core { background: var(--st-core); } .st-rem { background: var(--st-rem); } .st-awake { background: var(--st-awake); }
+.stage-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; font-size: 13px; color: var(--muted); }
+.stage-legend .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; vertical-align: 1px; }
+.steps li { margin-bottom: 10px; line-height: 1.5; }
+.steps li strong { color: var(--text); }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .85em; background: var(--surface-2); padding: 1px 5px; border-radius: 5px; overflow-wrap: anywhere; }
+.watch-link .sleep-kind { white-space: nowrap; }

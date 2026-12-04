@@ -133,6 +133,7 @@
     window.scrollTo(0, 0);
     if (parts[0] === 'sleep') {
       if (parts[1] === 'new') return renderSleepForm(null, query.kind);
+      if (parts[1] === 'health') return renderHealth();
       if (parts[1] === 'edit' && parts[2]) return renderSleepForm(findSleep(decodeURIComponent(parts[2])));
       return renderSleep();
     }
@@ -494,6 +495,11 @@
         '<div class="links"><a href="#/sleep/new?kind=nap">+ Add a nap</a><a href="#/sleep/new?kind=missed">+ Sleep the watch missed</a><a href="#/sleep/new?kind=night">+ Past night</a></div></section>';
     }
 
+    // Link to Apple Watch import
+    var hmeta = getMeta();
+    html += '<a class="card watch-link" href="#/sleep/health"><span>⌚ Import Apple Watch sleep</span>' +
+      '<span class="sleep-kind">' + (hmeta.lastHealthImport ? 'Last: ' + esc(new Date(hmeta.lastHealthImport).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })) : 'Set up') + ' ›</span></a>';
+
     // 7-day summary
     var weekAgo = Date.now() - 7 * 24 * 3600 * 1000;
     var week = all.filter(function (s) { return new Date(s.end) >= weekAgo; });
@@ -501,25 +507,34 @@
     var avgNight = nights.length ? Math.round(nights.reduce(function (t, s) { return t + minutesBetween(s.start, s.end); }, 0) / nights.length) : null;
     var avgBed = nights.length ? avgClock(nights.map(function (s) { return s.start; })) : null;
     var extra = week.filter(function (s) { return s.kind !== 'night'; }).reduce(function (t, s) { return t + minutesBetween(s.start, s.end); }, 0);
-    if (all.length) {
+    var sessions = watchSessions();
+    var watchNights = sessions.filter(function (w) { return w.end >= weekAgo && w.asleep >= 180; });
+    var avgAsleep = watchNights.length ? Math.round(watchNights.reduce(function (t, w) { return t + w.asleep; }, 0) / watchNights.length) : null;
+    if (all.length || sessions.length) {
       html += '<h2 class="month">Last 7 days</h2><div class="summary">' +
+        '<div><b>' + (avgAsleep != null ? esc(fmtDur(avgAsleep)) : '–') + '</b><span>Avg. asleep (watch)</span></div>' +
         '<div><b>' + (avgNight != null ? esc(fmtDur(avgNight)) : '–') + '</b><span>Avg. night in bed</span></div>' +
         '<div><b>' + (avgBed || '–') + '</b><span>Avg. bedtime</span></div>' +
         '<div><b>' + (extra ? esc(fmtDur(extra)) : '–') + '</b><span>Naps &amp; missed</span></div></div>';
     }
 
-    // History grouped by morning
-    var lastDay = '';
-    all.slice(0, 60).forEach(function (s) {
-      var day = sleepDay(s);
-      if (day !== lastDay) { html += '<h2 class="month">' + esc(fmtDate(day, { weekday: 'long', month: 'short', day: 'numeric' })) + '</h2>'; lastDay = day; }
-      html += '<a class="card sleep-row" href="#/sleep/edit/' + encodeURIComponent(s.id) + '"><div>' +
-        '<div class="sleep-kind">' + esc(KINDS[s.kind] ? KINDS[s.kind].label : s.kind) + '</div>' +
-        '<div class="sleep-times">' + esc(fmtTime(s.start)) + ' → ' + esc(fmtTime(s.end)) + '</div>' +
-        (s.note ? '<div class="sleep-kind">' + esc(s.note) + '</div>' : '') +
-        '</div><div class="sleep-dur">' + esc(fmtDur(minutesBetween(s.start, s.end))) + '</div></a>';
+    // History grouped by morning: watch sleep first, then your own logs
+    var byDay = {};
+    function dayBucket(d) { return byDay[d] || (byDay[d] = { watch: [], manual: [] }); }
+    sessions.forEach(function (w) { dayBucket(w.day).watch.push(w); });
+    all.forEach(function (s) { dayBucket(sleepDay(s)).manual.push(s); });
+    Object.keys(byDay).sort().reverse().slice(0, 45).forEach(function (day) {
+      html += '<h2 class="month">' + esc(fmtDate(day, { weekday: 'long', month: 'short', day: 'numeric' })) + '</h2>';
+      byDay[day].watch.sort(function (a, b) { return b.end - a.end; }).forEach(function (w) { html += watchCard(w); });
+      byDay[day].manual.forEach(function (s) {
+        html += '<a class="card sleep-row" href="#/sleep/edit/' + encodeURIComponent(s.id) + '"><div>' +
+          '<div class="sleep-kind">' + esc(KINDS[s.kind] ? KINDS[s.kind].label : s.kind) + '</div>' +
+          '<div class="sleep-times">' + esc(fmtTime(s.start)) + ' → ' + esc(fmtTime(s.end)) + '</div>' +
+          (s.note ? '<div class="sleep-kind">' + esc(s.note) + '</div>' : '') +
+          '</div><div class="sleep-dur">' + esc(fmtDur(minutesBetween(s.start, s.end))) + '</div></a>';
+      });
     });
-    if (!all.length && !open) {
+    if (!all.length && !open && !sessions.length) {
       html += '<p class="hint" style="text-align:center">Tap <strong>Going to bed</strong> when you get into bed, and <strong>Got up</strong> in the morning. You can fix the times later if you forget.</p>';
     }
     app.innerHTML = html;
@@ -637,6 +652,212 @@
     }
   }
 
+  /* ---------- Apple Watch sleep (from Apple Health via a Shortcut) ---------- */
+  var HEALTH_KEY = 'dj.health.v1';
+  var STAGE_LABELS = { deep: 'Deep', core: 'Core', rem: 'REM', asleep: 'Asleep', awake: 'Awake', inbed: 'In bed' };
+  var HK_ENUM = ['inbed', 'asleep', 'awake', 'core', 'deep', 'rem']; // HealthKit's numeric sleep values
+
+  function loadHealth() { var h = readJSON(HEALTH_KEY, []); return Array.isArray(h) ? h : []; }
+  function saveHealth(list) { return writeJSON(HEALTH_KEY, list); }
+  function healthKey(x) { return x.start + '|' + x.end + '|' + x.stage + '|' + (x.source || ''); }
+
+  function classifyStage(v) {
+    v = String(v == null ? '' : v).trim().toLowerCase();
+    if (/^\d+$/.test(v)) return HK_ENUM[+v] || null;
+    if (v.indexOf('bed') >= 0) return 'inbed';
+    if (v.indexOf('awake') >= 0) return 'awake';
+    if (v.indexOf('deep') >= 0) return 'deep';
+    if (/\brem\b/.test(v)) return 'rem';
+    if (v.indexOf('core') >= 0 || v.indexOf('light') >= 0) return 'core';
+    if (v.indexOf('sleep') >= 0 || v.indexOf('unspecified') >= 0) return 'asleep';
+    return null;
+  }
+
+  // Accepts ISO 8601 ("2026-12-03T23:41:00-05:00", "2026-12-03 23:41:00 -0500")
+  // and common written dates ("Dec 3, 2026 at 11:41 PM", "3 Dec 2026 at 23:41", "12/3/2026, 11:41 PM").
+  function parseLooseDate(str) {
+    var s = String(str || '').trim();
+    if (!s) return null;
+    var m = s.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})?$/i);
+    if (m) {
+      var tz = m[7] ? m[7].toUpperCase() : '';
+      if (tz && tz !== 'Z' && tz.indexOf(':') < 0) tz = tz.slice(0, 3) + ':' + tz.slice(3);
+      var d = new Date(m[1] + '-' + m[2] + '-' + m[3] + 'T' + m[4] + ':' + m[5] + ':' + (m[6] || '00') + tz);
+      return isNaN(d) ? null : d;
+    }
+    var t = s.replace(/ | /g, ' ').replace(/\bat\b/i, ' ').replace(/,/g, ' ').replace(/\s+/g, ' ');
+    var tm = t.match(/(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?\s*([ap])\.?\s?m\.?/i) || t.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+    if (!tm) return null;
+    var h = +tm[1], mi = +tm[2], se = +(tm[3] || 0);
+    if (tm[4]) { var pm = tm[4].toLowerCase() === 'p'; if (h === 12) h = pm ? 12 : 0; else if (pm) h += 12; }
+    var rest = t.replace(tm[0], ' ');
+    var months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+    var mon = -1;
+    (rest.match(/[a-z]+/gi) || []).forEach(function (w) { var i = months.indexOf(w.slice(0, 3).toLowerCase()); if (i >= 0 && mon < 0) mon = i; });
+    var nums = (rest.match(/\d+/g) || []).map(Number);
+    var y, mo, da;
+    if (mon >= 0) {
+      mo = mon;
+      y = nums.filter(function (n) { return n > 31; })[0];
+      da = nums.filter(function (n) { return n >= 1 && n <= 31; })[0];
+      if (y == null) y = new Date().getFullYear();
+    } else if (nums.length >= 3) {
+      if (nums[0] > 31) { y = nums[0]; mo = nums[1] - 1; da = nums[2]; }
+      else { mo = nums[0] - 1; da = nums[1]; y = nums[2]; }
+    } else return null;
+    if (y < 100) y += 2000;
+    var out = new Date(y, mo, da, h, mi, se);
+    return isNaN(out) || da == null ? null : out;
+  }
+
+  // One sample per line: start | end | value | source (source optional)
+  function parseHealthText(text) {
+    var samples = [], bad = [], values = {};
+    String(text || '').split(/\r?\n/).forEach(function (line) {
+      line = line.trim();
+      if (!line || line.indexOf('|') < 0) return;
+      var p = line.split('|').map(function (x) { return x.trim(); });
+      var a = parseLooseDate(p[0]), b = parseLooseDate(p[1]), stage = classifyStage(p[2]);
+      if (p[2]) values[p[2]] = true;
+      if (!a || !b || !stage || b <= a || (b - a) > 24 * 3600e3) { bad.push(line); return; }
+      samples.push({ start: a.toISOString(), end: b.toISOString(), stage: stage, source: (p[3] || '').slice(0, 80) });
+    });
+    return { samples: samples, bad: bad, values: Object.keys(values) };
+  }
+
+  function mergeHealth(incoming) {
+    var list = loadHealth(), seen = {}, added = 0;
+    list.forEach(function (x) { seen[healthKey(x)] = true; });
+    (incoming || []).forEach(function (raw) {
+      if (!raw || isNaN(new Date(raw.start)) || isNaN(new Date(raw.end)) || !STAGE_LABELS[raw.stage]) return;
+      var x = { start: new Date(raw.start).toISOString(), end: new Date(raw.end).toISOString(), stage: raw.stage, source: String(raw.source || '') };
+      var k = healthKey(x);
+      if (!seen[k]) { seen[k] = true; list.push(x); added++; }
+    });
+    saveHealth(list);
+    return { added: added };
+  }
+
+  function unionMinutes(segs) {
+    var iv = segs.map(function (g) { return [g.a, g.b]; }).sort(function (x, y) { return x[0] - y[0]; });
+    var total = 0, cs = null, ce = null;
+    iv.forEach(function (r) {
+      if (ce == null || r[0] > ce) { if (ce != null) total += ce - cs; cs = r[0]; ce = r[1]; }
+      else if (r[1] > ce) ce = r[1];
+    });
+    if (ce != null) total += ce - cs;
+    return Math.round(total / 60000);
+  }
+
+  // Groups samples into sleep sessions (gaps under 90 minutes join a session)
+  function watchSessions() {
+    var all = loadHealth();
+    var hasWatch = all.some(function (x) { return /watch/i.test(x.source); });
+    var segs = all.filter(function (x) { return x.stage !== 'inbed' && (!hasWatch || /watch/i.test(x.source)); })
+      .map(function (x) { return { a: +new Date(x.start), b: +new Date(x.end), stage: x.stage }; })
+      .sort(function (x, y) { return x.a - y.a; });
+    var groups = [], cur = null;
+    segs.forEach(function (g) {
+      if (cur && g.a - cur.b <= 90 * 60000) { cur.segs.push(g); cur.b = Math.max(cur.b, g.b); }
+      else { cur = { a: g.a, b: g.b, segs: [g] }; groups.push(cur); }
+    });
+    return groups.map(function (gr) {
+      var sleepSegs = gr.segs.filter(function (g) { return g.stage !== 'awake'; });
+      if (!sleepSegs.length) return null;
+      var start = Math.min.apply(null, sleepSegs.map(function (g) { return g.a; }));
+      var end = Math.max.apply(null, sleepSegs.map(function (g) { return g.b; }));
+      var stages = {};
+      ['deep', 'core', 'rem', 'awake'].forEach(function (k) {
+        var m = unionMinutes(gr.segs.filter(function (g) { return g.stage === k; }));
+        if (m) stages[k] = m;
+      });
+      return { start: start, end: end, day: isoDay(new Date(end)), asleep: unionMinutes(sleepSegs), stages: stages };
+    }).filter(Boolean);
+  }
+
+  function watchCard(w) {
+    var keys = ['deep', 'core', 'rem', 'awake'].filter(function (k) { return w.stages[k]; });
+    var total = keys.reduce(function (t, k) { return t + w.stages[k]; }, 0);
+    return '<div class="card watch-card"><div class="sleep-row"><div>' +
+      '<div class="sleep-kind">⌚ Apple Watch' + (w.asleep < 180 ? ' · nap' : '') + '</div>' +
+      '<div class="sleep-times">' + esc(fmtTime(w.start)) + ' → ' + esc(fmtTime(w.end)) + '</div></div>' +
+      '<div class="sleep-dur">' + esc(fmtDur(w.asleep)) + '<div class="sleep-kind" style="text-align:right">asleep</div></div></div>' +
+      (total ? '<div class="stagebar" aria-hidden="true">' + keys.map(function (k) {
+        return '<span class="st-' + k + '" style="width:' + (100 * w.stages[k] / total).toFixed(1) + '%"></span>';
+      }).join('') + '</div><div class="stage-legend">' + keys.map(function (k) {
+        return '<span><i class="dot st-' + k + '"></i>' + STAGE_LABELS[k] + ' ' + esc(fmtDur(w.stages[k])) + '</span>';
+      }).join('') + '</div>' : '') +
+      '</div>';
+  }
+
+  function renderHealth() {
+    document.title = 'Apple Watch sleep · Sleep Journal';
+    var meta = getMeta();
+    var count = loadHealth().length;
+    var nightsCount = watchSessions().length;
+    app.innerHTML =
+      '<a class="back" href="#/sleep">‹ Sleep</a>' +
+      '<h1 class="page-title">Apple Watch sleep</h1>' +
+      '<section class="panel"><h2>Import</h2>' +
+        '<p>On your iPhone, run the <strong>Copy Sleep for Journal</strong> shortcut, then come back here and tap Paste.</p>' +
+        '<div class="actions"><button class="btn primary" id="hpaste">Paste from Shortcut</button></div>' +
+        '<details id="hmanual" style="margin-top:12px"><summary class="hint" style="cursor:pointer">Or paste it in by hand</summary>' +
+          '<div class="field" style="margin-top:8px"><textarea id="htext" class="short" placeholder="2026-12-03T23:41:00-05:00|2026-12-04T00:12:00-05:00|Core|Apple Watch"></textarea></div>' +
+          '<button class="btn" id="himport">Import pasted text</button></details>' +
+        '<div id="hresult"></div>' +
+        '<p class="hint" style="margin-top:12px">' + (count ? count + ' samples stored, ' + nightsCount + ' sleep sessions. Last import: ' + esc(meta.lastHealthImport ? new Date(meta.lastHealthImport).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'never') + '.' : 'No watch data yet.') + '</p>' +
+      '</section>' +
+      '<section class="panel"><h2>Set up the Shortcut (once, on your iPhone)</h2>' +
+        '<ol class="steps">' +
+          '<li>Open the <strong>Shortcuts</strong> app, tap <strong>+</strong>, and name the new shortcut <strong>Copy Sleep for Journal</strong>.</li>' +
+          '<li>Add the action <strong>Find Health Samples</strong>. Set the type to <strong>Sleep Analysis</strong>. Tap <strong>Add Filter</strong> and set it to <strong>Start Date</strong> · <strong>is in the last</strong> · <strong>7 days</strong>.</li>' +
+          '<li>Add <strong>Repeat with Each</strong>. It should say “Repeat with each item in Health Samples”.</li>' +
+          '<li>Inside the repeat, add a <strong>Text</strong> action. In the text box, insert the <strong>Repeat Item</strong> variable and tap it to choose <strong>Start Date</strong>. Type a <code>|</code>, then insert Repeat Item again as <strong>End Date</strong>, another <code>|</code>, Repeat Item as <strong>Value</strong>, another <code>|</code>, and Repeat Item as <strong>Source</strong>. Skip Source if it isn’t offered.</li>' +
+          '<li>Tap the Start Date variable, set <strong>Date Format</strong> to <strong>ISO 8601</strong>, and turn on including the time. Do the same for End Date. (If you can’t find this, skip it: the app also reads normal dates.)</li>' +
+          '<li>Below <strong>End Repeat</strong>, add <strong>Combine Text</strong>, set to combine <strong>Repeat Results</strong> with <strong>New Lines</strong>.</li>' +
+          '<li>Add <strong>Copy to Clipboard</strong>. Optionally add <strong>Show Notification</strong> saying “Sleep copied”.</li>' +
+          '<li>Run it once. Allow it to read your sleep data when asked.</li>' +
+        '</ol>' +
+        '<p class="hint" style="margin-top:10px">Each line it copies should look like <code>2026-12-03T23:41:00-05:00|2026-12-04T00:12:00-05:00|Core|Apple Watch</code>.</p>' +
+        '<p class="hint">Tip: add the shortcut to your home screen next to Sleep Journal, or make an Automation in Shortcuts (e.g. “When my wake-up alarm is stopped”) so it runs every morning.</p>' +
+      '</section>' +
+      (count ? '<section class="panel"><h2>Remove watch data</h2><p>Deletes the imported Apple Watch samples from this device. Your own logs and dreams are kept.</p><button class="btn danger" id="hclear">Delete watch data</button></section>' : '');
+
+    function runImport(text) {
+      var res = parseHealthText(text);
+      var out = document.getElementById('hresult');
+      if (!res.samples.length) {
+        out.innerHTML = '<p class="hint" style="color:var(--danger)">' + (res.bad.length
+          ? 'None of the ' + res.bad.length + ' lines could be read. First line: <code>' + esc(res.bad[0].slice(0, 160)) + '</code>. Send that to Claude to fix the format.'
+          : 'The clipboard doesn’t contain sleep data. Run the shortcut first, then tap Paste.') + '</p>';
+        return;
+      }
+      var r = mergeHealth(res.samples);
+      setMeta({ lastHealthImport: new Date().toISOString() });
+      renderHealth();
+      document.getElementById('hresult').innerHTML =
+        '<p class="hint" style="color:var(--text)">Imported ' + r.added + ' new samples (' + (res.samples.length - r.added) + ' already here). <a href="#/sleep">See your sleep ›</a></p>' +
+        (res.bad.length ? '<p class="hint">' + res.bad.length + ' line(s) couldn’t be read, e.g. <code>' + esc(res.bad[0].slice(0, 160)) + '</code></p>' : '');
+      toast('Imported ' + r.added + ' new samples');
+    }
+    document.getElementById('hpaste').addEventListener('click', function () {
+      if (!navigator.clipboard || !navigator.clipboard.readText) { document.getElementById('hmanual').open = true; toast('Paste the text into the box below'); return; }
+      navigator.clipboard.readText().then(runImport).catch(function () {
+        document.getElementById('hmanual').open = true;
+        toast('Couldn’t read the clipboard. Paste into the box below.');
+      });
+    });
+    document.getElementById('himport').addEventListener('click', function () { runImport(document.getElementById('htext').value); });
+    var clr = document.getElementById('hclear');
+    if (clr) {
+      var armed = false;
+      clr.addEventListener('click', function () {
+        if (!armed) { armed = true; clr.textContent = 'Tap again to delete'; setTimeout(function () { armed = false; clr.textContent = 'Delete watch data'; }, 3500); return; }
+        saveHealth([]); toast('Watch data deleted'); renderHealth();
+      });
+    }
+  }
+
   /* ---------- Settings / backup ---------- */
   function renderSettings() {
     document.title = 'Settings · Sleep Journal';
@@ -665,7 +886,7 @@
   }
 
   function exportData() {
-    var payload = { app: 'sleep-journal', version: 2, exportedAt: new Date().toISOString(), dreams: sortDreams(loadDreams()), sleep: sortSleep(loadSleep()) };
+    var payload = { app: 'sleep-journal', version: 2, exportedAt: new Date().toISOString(), dreams: sortDreams(loadDreams()), sleep: sortSleep(loadSleep()), health: loadHealth() };
     var json = JSON.stringify(payload, null, 2);
     var name = 'sleep-journal-' + todayISO() + '.json';
     var blob = new Blob([json], { type: 'application/json' });
@@ -700,7 +921,8 @@
         if (!Array.isArray(incoming) && !Array.isArray(incomingSleep)) throw new Error('bad');
         var r1 = mergeDreams(incoming || []);
         var r2 = mergeSleep(incomingSleep || []);
-        toast('Imported ' + (r1.added + r2.added) + ' new, ' + (r1.updated + r2.updated) + ' updated');
+        var r3 = Array.isArray(data.health) ? mergeHealth(data.health) : { added: 0 };
+        toast('Imported ' + (r1.added + r2.added) + ' new, ' + (r1.updated + r2.updated) + ' updated' + (r3.added ? ', plus ' + r3.added + ' watch samples' : ''));
         if (location.hash === '#/settings') renderSettings();
       } catch (e) {
         toast('That file is not a Sleep Journal backup');
